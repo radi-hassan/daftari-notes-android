@@ -8,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -16,6 +17,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Parcelable;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -23,6 +26,7 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -54,6 +58,7 @@ public class NotesActivity extends Activity {
     private static final int[] COLORS = {0xFFFFFFFF, 0xFFFFF8D8, 0xFFE8F4E9, 0xFFEAF2FF, 0xFFF8E8EC, 0xFFF0EAFE};
     private static final int EXPORT_REQUEST = 71;
     private static final int IMPORT_REQUEST = 72;
+    private static final int ATTACHMENT_REQUEST = 73;
     private final ArrayList<Note> notes = new ArrayList<>();
     private SharedPreferences storage;
     private LinearLayout noteList;
@@ -134,20 +139,33 @@ public class NotesActivity extends Activity {
     private int toolbarChipColor() { return darkMode ? 0x32FFFFFF : 0x22000000; }
 
     private void acceptShared(Intent intent) {
-        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
-            CharSequence value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if (value != null && value.length() > 0) {
-                Note note = new Note();
-                note.id = System.currentTimeMillis();
-                note.title = "نص مستلم";
-                note.body = value.toString();
-                note.updated = note.id;
-                notes.add(note);
-                saveNotes();
-                openEditor(note);
-                intent.setAction("");
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        Note note = new Note();
+        note.id = System.currentTimeMillis();
+        note.updated = note.id;
+        CharSequence value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (value != null) note.body = value.toString();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Parcelable stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream instanceof Uri) {
+                rememberUri((Uri) stream);
+                note.attachments.add(stream.toString());
+            }
+        } else {
+            ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (streams != null) for (Uri stream : streams) {
+                rememberUri(stream);
+                note.attachments.add(stream.toString());
             }
         }
+        if (note.body.length() == 0 && note.attachments.isEmpty()) return;
+        note.title = note.attachments.isEmpty() ? "نص مستلم" : "مرفق جديد";
+        notes.add(note);
+        saveNotes();
+        openEditor(note);
+        intent.setAction("");
     }
 
     private void showHome() {
@@ -240,6 +258,12 @@ public class NotesActivity extends Activity {
             LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
             previewParams.topMargin = dp(7);
             card.addView(preview, previewParams);
+            if (!note.attachments.isEmpty()) {
+                TextView attachmentCount = label("📎 " + note.attachments.size() + " مرفق", 12, greenColor(), true);
+                LinearLayout.LayoutParams attachmentParams = new LinearLayout.LayoutParams(-1, -2);
+                attachmentParams.topMargin = dp(8);
+                card.addView(attachmentCount, attachmentParams);
+            }
             LinearLayout footer = row();
             footer.addView(label(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(note.updated)), 11, mutedColor(), false), new LinearLayout.LayoutParams(0, -2, 1));
             TextView more = label("⋮", 21, mutedColor(), true);
@@ -286,12 +310,14 @@ public class NotesActivity extends Activity {
         TextView back = pill("‹", toolbarChipColor(), inkColor());
         TextView color = pill("◉", toolbarChipColor(), inkColor());
         TextView pin = pill(note.pinned ? "📌" : "⌖", toolbarChipColor(), inkColor());
+        TextView attach = pill("📎", toolbarChipColor(), inkColor());
         TextView share = pill("مشاركة", toolbarChipColor(), inkColor());
         TextView more = pill("⋮", toolbarChipColor(), inkColor());
         toolbar.addView(back, size(42, 42)); toolbar.addView(gap(5));
         toolbar.addView(label("تحرير الملاحظة", 16, inkColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
         toolbar.addView(color, size(42, 42)); toolbar.addView(gap(4));
         toolbar.addView(pin, size(42, 42)); toolbar.addView(gap(4));
+        toolbar.addView(attach, size(42, 42)); toolbar.addView(gap(4));
         toolbar.addView(share); toolbar.addView(gap(4)); toolbar.addView(more, size(42, 42));
         screen.addView(toolbar);
 
@@ -331,6 +357,8 @@ public class NotesActivity extends Activity {
         scroll.addView(paper, new ScrollView.LayoutParams(-1, dp(600)));
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        screen.addView(attachmentPanel(note));
+
         LinearLayout clipboard = row();
         clipboard.setPadding(dp(12), dp(7), dp(12), dp(7));
         clipboard.setBackgroundColor(backgroundColor());
@@ -358,6 +386,7 @@ public class NotesActivity extends Activity {
         back.setOnClickListener(v -> finishEditor());
         color.setOnClickListener(v -> cycleColor());
         pin.setOnClickListener(v -> { note.pinned = !note.pinned; pin.setText(note.pinned ? "📌" : "⌖"); autoSave(); });
+        attach.setOnClickListener(v -> chooseAttachments());
         share.setOnClickListener(v -> shareNote());
         more.setOnClickListener(v -> editorMenu());
         copy.setOnClickListener(v -> copyText(bodyInput.getText().toString()));
@@ -365,6 +394,92 @@ public class NotesActivity extends Activity {
         paste.setOnClickListener(v -> pasteText());
         bodyInput.requestFocus();
         bodyInput.postDelayed(() -> ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(bodyInput, InputMethodManager.SHOW_IMPLICIT), 250);
+    }
+
+    private LinearLayout attachmentPanel(Note note) {
+        LinearLayout panel = column();
+        panel.setPadding(dp(12), dp(7), dp(12), dp(7));
+        panel.setBackgroundColor(backgroundColor());
+        LinearLayout header = row();
+        header.addView(label(note.attachments.isEmpty() ? "المرفقات" : "المرفقات (" + note.attachments.size() + ")", 13, mutedColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView add = pill("إضافة صورة أو ملف", surfaceAltColor(), greenColor());
+        header.addView(add);
+        panel.addView(header);
+        add.setOnClickListener(v -> chooseAttachments());
+        if (note.attachments.isEmpty()) return panel;
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout items = row();
+        items.setPadding(0, dp(7), 0, dp(2));
+        for (String value : note.attachments) {
+            final String uriValue = value;
+            Uri uri = Uri.parse(value);
+            View preview = attachmentView(uri);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(76), dp(76));
+            params.setMargins(dp(4), 0, dp(4), 0);
+            items.addView(preview, params);
+            preview.setOnClickListener(v -> openAttachment(uri));
+            preview.setOnLongClickListener(v -> {
+                showActionMenu("المرفق", new String[]{"فتح المرفق", "إزالة المرفق"}, which -> {
+                    if (which == 0) openAttachment(uri);
+                    else { note.attachments.remove(uriValue); note.updated = System.currentTimeMillis(); saveNotes(); openEditor(note); }
+                });
+                return true;
+            });
+        }
+        scroll.addView(items);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(88)));
+        return panel;
+    }
+
+    private View attachmentView(Uri uri) {
+        String type = getContentResolver().getType(uri);
+        if (type != null && type.startsWith("image/")) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(round(surfaceAltColor(), 12));
+            try { image.setImageURI(uri); } catch (Exception ignored) { }
+            return image;
+        }
+        TextView file = label("📎\n" + fileName(uri), 11, inkColor(), true);
+        file.setGravity(Gravity.CENTER);
+        file.setMaxLines(3);
+        file.setBackground(round(surfaceAltColor(), 12));
+        return file;
+    }
+
+    private void chooseAttachments() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, ATTACHMENT_REQUEST);
+    }
+
+    private void openAttachment(Uri uri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivity(intent); }
+        catch (Exception error) { Toast.makeText(this, "لا يوجد تطبيق لفتح هذا الملف", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private String fileName(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) return cursor.getString(0);
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        String value = uri.getLastPathSegment();
+        return value == null ? "ملف" : value;
+    }
+
+    private void rememberUri(Uri uri) {
+        try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (Exception ignored) { }
     }
 
     private void autoSave() {
@@ -403,9 +518,15 @@ public class NotesActivity extends Activity {
 
     private void shareNote() {
         autoSave();
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/plain");
+        Intent send = new Intent(editing.attachments.isEmpty() ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE);
+        send.setType(editing.attachments.isEmpty() ? "text/plain" : "*/*");
         send.putExtra(Intent.EXTRA_TEXT, editing.title + (editing.title.isEmpty() ? "" : "\n") + editing.body);
+        if (!editing.attachments.isEmpty()) {
+            ArrayList<Uri> streams = new ArrayList<>();
+            for (String value : editing.attachments) streams.add(Uri.parse(value));
+            send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
         startActivity(Intent.createChooser(send, "مشاركة الملاحظة"));
     }
 
@@ -583,14 +704,31 @@ public class NotesActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
+        if (resultCode != RESULT_OK || data == null) return;
         try {
-            if (requestCode == EXPORT_REQUEST) {
+            if (requestCode == ATTACHMENT_REQUEST) {
+                if (editing == null) return;
+                ArrayList<Uri> selected = new ArrayList<>();
+                if (data.getClipData() != null) {
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+                } else if (data.getData() != null) {
+                    selected.add(data.getData());
+                }
+                for (Uri uri : selected) {
+                    rememberUri(uri);
+                    String value = uri.toString();
+                    if (!editing.attachments.contains(value)) editing.attachments.add(value);
+                }
+                editing.updated = System.currentTimeMillis();
+                saveNotes();
+                openEditor(editing);
+            } else if (requestCode == EXPORT_REQUEST && data.getData() != null) {
+                Uri uri = data.getData();
                 OutputStream out = getContentResolver().openOutputStream(uri);
                 if (out != null) { out.write(encodeNotes().toString(2).getBytes("UTF-8")); out.close(); }
                 Toast.makeText(this, "تم حفظ النسخة الاحتياطية", Toast.LENGTH_SHORT).show();
-            } else if (requestCode == IMPORT_REQUEST) {
+            } else if (requestCode == IMPORT_REQUEST && data.getData() != null) {
+                Uri uri = data.getData();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(getContentResolver().openInputStream(uri), "UTF-8"));
                 StringBuilder json = new StringBuilder();
                 String line;
@@ -623,6 +761,9 @@ public class NotesActivity extends Activity {
             item.put("id", note.id); item.put("title", note.title); item.put("body", note.body);
             item.put("updated", note.updated); item.put("color", note.color); item.put("pinned", note.pinned);
             item.put("archived", note.archived); item.put("trashed", note.trashed);
+            JSONArray attachments = new JSONArray();
+            for (String value : note.attachments) attachments.put(value);
+            item.put("attachments", attachments);
         } catch (Exception ignored) { }
         return item;
     }
@@ -634,6 +775,8 @@ public class NotesActivity extends Activity {
         note.updated = item.optLong("updated", note.id); note.color = item.optInt("color", COLORS[0]);
         note.pinned = item.optBoolean("pinned", false); note.archived = item.optBoolean("archived", false);
         note.trashed = item.optBoolean("trashed", false);
+        JSONArray attachments = item.optJSONArray("attachments");
+        if (attachments != null) for (int i = 0; i < attachments.length(); i++) note.attachments.add(attachments.optString(i));
         return note;
     }
 
@@ -698,5 +841,6 @@ public class NotesActivity extends Activity {
         boolean pinned;
         boolean archived;
         boolean trashed;
+        ArrayList<String> attachments = new ArrayList<>();
     }
 }

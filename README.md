@@ -11,6 +11,7 @@
 - تثبيت الملاحظات وأرشفتها واستعادتها من سلة المحذوفات.
 - تصدير واستيراد نسخة احتياطية بصيغة JSON.
 - وضع فاتح وليلي واختيار حجم خط الملاحظات.
+- إضافة صور وملفات PDF وملفات عامة داخل الملاحظة، مع معاينة الصور وفتح المرفق ومشاركته.
 
 ## البناء على هذا الجهاز
 
@@ -18,7 +19,7 @@
 bash build.sh
 ```
 
-يُنتج ملف APK موقّعًا في `dist/daftari-notes-1.3.0.apk`. يحتاج البناء إلى `javac`, `d8`, `aapt`, `zipalign`, `apksigner`, `keytool` وAndroid SDK API 30 مع Build Tools 34.0.0.
+يُنتج ملف APK موقّعًا في `dist/daftari-notes-1.4.0.apk`. يحتاج البناء إلى `javac`, `d8`, `aapt`, `zipalign`, `apksigner`, `keytool` وAndroid SDK API 30 مع Build Tools 34.0.0.
 
 يعمل GitHub Actions تلقائيًا عند كل دفع إلى فرع `main`، ويبني APK ويرفعه كـ artifact. لا تُرفع مفاتيح التوقيع أو ملفات البناء إلى GitHub.
 
