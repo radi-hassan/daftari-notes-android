@@ -8,7 +8,7 @@ SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/sdk}}"
 SDK_JAR="${SDK_JAR:-$SDK_ROOT/platforms/android-30/android.jar}"
 BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-34.0.0}"
 KEYSTORE="$ROOT/keystore/notes.keystore"
-APK_NAME="daftari-notes-1.6.0.apk"
+APK_NAME="daftari-notes-1.7.0.apk"
 STORE_PASS="notesdebug"
 
 if ! command -v aapt >/dev/null 2>&1 && [ -d "$SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION" ]; then

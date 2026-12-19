@@ -38,4 +38,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: daftari-notes-apk
-          path: dist/daftari-notes-1.6.0.apk
+          path: dist/daftari-notes-1.7.0.apk

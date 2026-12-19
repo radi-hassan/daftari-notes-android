@@ -81,6 +81,7 @@ public class NotesActivity extends Activity {
     private boolean showingSettings;
     private boolean restoringHistory;
     private String categoryFilter = "";
+    private int sortMode;
     private long historyNoteId = -1;
     private EditHistory history = new EditHistory();
     private ImageView undoButton;
@@ -96,6 +97,7 @@ public class NotesActivity extends Activity {
         loadNotes();
         section = state == null ? 0 : state.getInt("section", 0);
         categoryFilter = state == null ? "" : state.getString("category_filter", "");
+        sortMode = state == null ? storage.getInt("sort_mode", 0) : state.getInt("sort_mode", storage.getInt("sort_mode", 0));
         Note restored = state == null ? null : findNote(state.getLong("editing_id", -1));
         if (restored != null) openEditor(restored);
         else if (state != null && state.getBoolean("settings")) showSettings();
@@ -113,6 +115,7 @@ public class NotesActivity extends Activity {
         autoSave();
         out.putInt("section", section);
         out.putString("category_filter", categoryFilter);
+        out.putInt("sort_mode", sortMode);
         out.putLong("editing_id", editing == null ? -1 : editing.id);
         out.putBoolean("settings", showingSettings);
         super.onSaveInstanceState(out);
@@ -195,15 +198,18 @@ public class NotesActivity extends Activity {
         names.addView(label("دفتري", 29, inkColor(), true));
         header.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView filter = iconButton(R.drawable.ic_filter, "تصفية حسب التصنيف");
+        ImageView sort = iconButton(R.drawable.ic_sort, "فرز الملاحظات");
         ImageView tools = iconButton(R.drawable.ic_more, "الإعدادات والنسخ الاحتياطي");
         ImageView add = iconButton(R.drawable.ic_add, "ملاحظة جديدة");
         add.setBackground(round(greenColor(), 15));
         add.setColorFilter(onAccentColor());
         header.addView(filter, size(48, 48));
+        header.addView(sort, size(48, 48));
         header.addView(tools, size(48, 48));
         header.addView(gap(5));
         header.addView(add, size(48, 48));
         filter.setOnClickListener(v -> showCategoryFilter());
+        sort.setOnClickListener(v -> showSortMenu());
         tools.setOnClickListener(v -> homeMenu());
         add.setOnClickListener(v -> createNote());
         page.addView(header);
@@ -262,6 +268,9 @@ public class NotesActivity extends Activity {
         Collections.sort(ordered, new Comparator<Note>() {
             public int compare(Note a, Note b) {
                 if (section == 0 && a.pinned != b.pinned) return a.pinned ? -1 : 1;
+                if (sortMode == 1) return Long.compare(a.updated, b.updated);
+                if (sortMode == 2) return (a.title.isEmpty() ? "ملاحظة" : a.title).compareToIgnoreCase(b.title.isEmpty() ? "ملاحظة" : b.title);
+                if (sortMode == 3) return Integer.compare(b.attachments.size(), a.attachments.size());
                 return Long.compare(b.updated, a.updated);
             }
         });
@@ -398,10 +407,12 @@ public class NotesActivity extends Activity {
         undoButton = iconButton(R.drawable.ic_undo, "تراجع");
         redoButton = iconButton(R.drawable.ic_redo, "إعادة");
         ImageView task = iconButton(R.drawable.ic_task, "إضافة مهمة أو تغيير إنجازها في السطر الحالي");
+        ImageView palette = iconButton(R.drawable.ic_palette, "تغيير لون الورق");
         ImageView share = iconButton(R.drawable.ic_share, "مشاركة الملاحظة");
         tools.addView(undoButton, new LinearLayout.LayoutParams(0, dp(48), 1));
         tools.addView(redoButton, new LinearLayout.LayoutParams(0, dp(48), 1));
         tools.addView(task, new LinearLayout.LayoutParams(0, dp(48), 1));
+        tools.addView(palette, new LinearLayout.LayoutParams(0, dp(48), 1));
         tools.addView(share, new LinearLayout.LayoutParams(0, dp(48), 1));
         screen.addView(tools);
         setContentView(screen);
@@ -425,6 +436,7 @@ public class NotesActivity extends Activity {
         undoButton.setOnClickListener(v -> restoreEdit(false));
         redoButton.setOnClickListener(v -> restoreEdit(true));
         task.setOnClickListener(v -> toggleTask());
+        palette.setOnClickListener(v -> cycleColor());
         updateHistoryButtons();
     }
 
@@ -611,6 +623,14 @@ public class NotesActivity extends Activity {
         System.arraycopy(CATEGORIES, 0, options, 1, CATEGORIES.length);
         showActionMenu("التصنيفات", options, which -> {
             categoryFilter = which == 0 ? "" : CATEGORIES[which - 1];
+            showHome();
+        });
+    }
+
+    private void showSortMenu() {
+        showActionMenu("فرز الملاحظات", new String[]{"الأحدث أولًا", "الأقدم أولًا", "حسب العنوان", "الأكثر مرفقات"}, which -> {
+            sortMode = which;
+            storage.edit().putInt("sort_mode", sortMode).apply();
             showHome();
         });
     }
