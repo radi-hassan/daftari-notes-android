@@ -1,0 +1,702 @@
+package com.antigem.notes;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.Locale;
+
+public class NotesActivity extends Activity {
+    private static final int INK = Color.rgb(39, 48, 43);
+    private static final int MUTED = Color.rgb(112, 123, 116);
+    private static final int GREEN = Color.rgb(42, 111, 79);
+    private static final int PAPER = Color.rgb(249, 248, 242);
+    private static final int DARK_BG = Color.rgb(18, 24, 21);
+    private static final int DARK_SURFACE = Color.rgb(29, 39, 34);
+    private static final int DARK_MUTED = Color.rgb(169, 182, 174);
+    private static final int DARK_GREEN = Color.rgb(123, 215, 163);
+    private static final int[] COLORS = {0xFFFFFFFF, 0xFFFFF8D8, 0xFFE8F4E9, 0xFFEAF2FF, 0xFFF8E8EC, 0xFFF0EAFE};
+    private static final int EXPORT_REQUEST = 71;
+    private static final int IMPORT_REQUEST = 72;
+    private final ArrayList<Note> notes = new ArrayList<>();
+    private SharedPreferences storage;
+    private LinearLayout noteList;
+    private EditText search;
+    private Note editing;
+    private EditText titleInput;
+    private EditText bodyInput;
+    private int section;
+    private boolean loading;
+    private boolean darkMode;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        storage = getSharedPreferences("daftari_notes", MODE_PRIVATE);
+        darkMode = storage.getBoolean("dark_mode", false);
+        applyWindowColors();
+        loadNotes();
+        section = state == null ? 0 : state.getInt("section", 0);
+        showSplash();
+        new Handler().postDelayed(() -> {
+            showHome();
+            acceptShared(getIntent());
+        }, 260);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        acceptShared(intent);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putInt("section", section);
+        super.onSaveInstanceState(out);
+    }
+
+    @Override public void onBackPressed() {
+        if (editing != null) { finishEditor(); return; }
+        if (section != 0) { section = 0; showHome(); return; }
+        super.onBackPressed();
+    }
+
+    private void showSplash() {
+        LinearLayout splash = column();
+        splash.setGravity(Gravity.CENTER);
+        splash.setBackgroundColor(backgroundColor());
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        splash.addView(logo, new LinearLayout.LayoutParams(dp(104), dp(104)));
+        TextView title = label("دفتري", 28, inkColor(), true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(15);
+        splash.addView(title, titleParams);
+        TextView subtitle = label("ملاحظاتك في مكان واحد", 14, mutedColor(), false);
+        subtitle.setGravity(Gravity.CENTER);
+        splash.addView(subtitle);
+        setContentView(splash);
+    }
+
+    private void applyWindowColors() {
+        getWindow().setStatusBarColor(backgroundColor());
+        getWindow().setNavigationBarColor(darkMode ? DARK_BG : Color.BLACK);
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            int flags = darkMode ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    private int backgroundColor() { return darkMode ? DARK_BG : PAPER; }
+    private int surfaceColor() { return darkMode ? DARK_SURFACE : Color.WHITE; }
+    private int surfaceAltColor() { return darkMode ? 0xFF293A31 : 0xFFE7ECE6; }
+    private int inkColor() { return darkMode ? 0xFFEAF0EA : INK; }
+    private int mutedColor() { return darkMode ? DARK_MUTED : MUTED; }
+    private int greenColor() { return darkMode ? DARK_GREEN : GREEN; }
+    private int noteColor(int color) { return darkMode && color == Color.WHITE ? DARK_SURFACE : color; }
+    private int toolbarChipColor() { return darkMode ? 0x32FFFFFF : 0x22000000; }
+
+    private void acceptShared(Intent intent) {
+        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
+            CharSequence value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (value != null && value.length() > 0) {
+                Note note = new Note();
+                note.id = System.currentTimeMillis();
+                note.title = "نص مستلم";
+                note.body = value.toString();
+                note.updated = note.id;
+                notes.add(note);
+                saveNotes();
+                openEditor(note);
+                intent.setAction("");
+            }
+        }
+    }
+
+    private void showHome() {
+        editing = null;
+        LinearLayout page = column();
+        page.setPadding(dp(20), dp(26), dp(20), dp(12));
+        page.setBackgroundColor(backgroundColor());
+        page.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        LinearLayout header = row();
+        LinearLayout names = column();
+        names.addView(label("دفتري", 29, inkColor(), true));
+        names.addView(label("أفكارك وكلماتك في مكان واحد", 14, mutedColor(), false));
+        header.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView tools = pill("⋮", surfaceAltColor(), greenColor());
+        TextView add = pill("＋", greenColor(), Color.WHITE);
+        header.addView(tools, size(48, 48));
+        header.addView(gap(9));
+        header.addView(add, size(54, 50));
+        tools.setOnClickListener(v -> homeMenu());
+        add.setOnClickListener(v -> createNote());
+        page.addView(header);
+
+        LinearLayout tabs = row();
+        String[] tabNames = {"ملاحظاتي", "الأرشيف", "المحذوفات"};
+        for (int i = 0; i < tabNames.length; i++) {
+            final int selected = i;
+            TextView tab = pill(tabNames[i], section == i ? greenColor() : surfaceAltColor(), section == i ? Color.WHITE : mutedColor());
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1);
+            params.setMargins(i == 0 ? 0 : dp(5), dp(18), i == 2 ? 0 : dp(5), dp(3));
+            tabs.addView(tab, params);
+            tab.setOnClickListener(v -> { section = selected; showHome(); });
+        }
+        page.addView(tabs);
+
+        search = new EditText(this);
+        search.setSingleLine(true);
+        search.setTextSize(15);
+        search.setHint("ابحث في ملاحظاتك…");
+        search.setHintTextColor(mutedColor());
+        search.setTextColor(inkColor());
+        search.setPadding(dp(15), 0, dp(15), 0);
+        search.setBackground(round(surfaceColor(), 15));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, dp(50));
+        searchParams.topMargin = dp(13);
+        page.addView(search, searchParams);
+
+        ScrollView scroll = new ScrollView(this);
+        noteList = column();
+        noteList.setPadding(0, dp(16), 0, dp(5));
+        scroll.addView(noteList);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { renderNotes(); }
+            public void afterTextChanged(Editable e) { }
+        });
+        setContentView(page);
+        renderNotes();
+    }
+
+    private void renderNotes() {
+        if (noteList == null || search == null) return;
+        noteList.removeAllViews();
+        String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+        ArrayList<Note> ordered = new ArrayList<>(notes);
+        Collections.sort(ordered, new Comparator<Note>() {
+            public int compare(Note a, Note b) {
+                if (section == 0 && a.pinned != b.pinned) return a.pinned ? -1 : 1;
+                return Long.compare(b.updated, a.updated);
+            }
+        });
+        int count = 0;
+        for (Note note : ordered) {
+            if (!inSection(note) || !(note.title + " " + note.body).toLowerCase(Locale.ROOT).contains(query)) continue;
+            count++;
+            LinearLayout card = column();
+            card.setPadding(dp(17), dp(15), dp(17), dp(14));
+            card.setBackground(round(noteColor(note.color), 18));
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+            cardParams.bottomMargin = dp(11);
+            noteList.addView(card, cardParams);
+            LinearLayout cardHeader = row();
+            String title = note.title.isEmpty() ? "ملاحظة بدون عنوان" : note.title;
+            cardHeader.addView(label(title, 17, inkColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
+            if (note.pinned && !note.archived && !note.trashed) cardHeader.addView(label("📌", 15, greenColor(), false));
+            card.addView(cardHeader);
+            TextView preview = label(note.body.replace('\n', ' '), 14, mutedColor(), false);
+            preview.setMaxLines(3);
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
+            previewParams.topMargin = dp(7);
+            card.addView(preview, previewParams);
+            LinearLayout footer = row();
+            footer.addView(label(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(note.updated)), 11, mutedColor(), false), new LinearLayout.LayoutParams(0, -2, 1));
+            TextView more = label("⋮", 21, mutedColor(), true);
+            footer.addView(more);
+            more.setOnClickListener(v -> noteMenu(note));
+            card.addView(footer);
+            card.setOnClickListener(v -> openEditor(note));
+            card.setOnLongClickListener(v -> { noteMenu(note); return true; });
+        }
+        if (count == 0) {
+            String message = query.length() > 0 ? "لا توجد نتائج لهذا البحث" : section == 2 ? "سلة المحذوفات فارغة" : section == 1 ? "لا توجد ملاحظات مؤرشفة" : "ابدأ بملاحظتك الأولى";
+            TextView empty = label(message, 15, mutedColor(), false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(48), 0, dp(48));
+            noteList.addView(empty);
+        }
+    }
+
+    private boolean inSection(Note note) {
+        if (section == 1) return note.archived && !note.trashed;
+        if (section == 2) return note.trashed;
+        return !note.archived && !note.trashed;
+    }
+
+    private void createNote() {
+        Note note = new Note();
+        note.id = System.currentTimeMillis();
+        note.updated = note.id;
+        note.color = COLORS[0];
+        notes.add(note);
+        saveNotes();
+        openEditor(note);
+    }
+
+    private void openEditor(Note note) {
+        editing = note;
+        loading = true;
+        LinearLayout screen = column();
+        screen.setBackgroundColor(surfaceColor());
+        screen.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        LinearLayout toolbar = row();
+        toolbar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        toolbar.setBackgroundColor(noteColor(note.color));
+        TextView back = pill("‹", toolbarChipColor(), inkColor());
+        TextView color = pill("◉", toolbarChipColor(), inkColor());
+        TextView pin = pill(note.pinned ? "📌" : "⌖", toolbarChipColor(), inkColor());
+        TextView share = pill("مشاركة", toolbarChipColor(), inkColor());
+        TextView more = pill("⋮", toolbarChipColor(), inkColor());
+        toolbar.addView(back, size(42, 42)); toolbar.addView(gap(5));
+        toolbar.addView(label("تحرير الملاحظة", 16, inkColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
+        toolbar.addView(color, size(42, 42)); toolbar.addView(gap(4));
+        toolbar.addView(pin, size(42, 42)); toolbar.addView(gap(4));
+        toolbar.addView(share); toolbar.addView(gap(4)); toolbar.addView(more, size(42, 42));
+        screen.addView(toolbar);
+
+        titleInput = new EditText(this);
+        titleInput.setTextSize(22);
+        titleInput.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleInput.setSingleLine(true);
+        titleInput.setHint("عنوان الملاحظة");
+        titleInput.setTextColor(inkColor());
+        titleInput.setHintTextColor(mutedColor());
+        titleInput.setIncludeFontPadding(false);
+        titleInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        titleInput.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
+        titleInput.setPadding(dp(22), dp(18), dp(22), dp(10));
+        titleInput.setBackgroundColor(noteColor(note.color));
+        screen.addView(titleInput, new LinearLayout.LayoutParams(-1, dp(68)));
+
+        FrameLayout paper = new FrameLayout(this);
+        paper.addView(new LinedPaper(noteColor(note.color), bodyTextSize()), new FrameLayout.LayoutParams(-1, -1));
+        bodyInput = new EditText(this);
+        bodyInput.setGravity(Gravity.TOP | Gravity.RIGHT);
+        bodyInput.setTextSize(18);
+        bodyInput.setTextSize(bodyTextSize());
+        bodyInput.setLineSpacing(dp(17), 1f);
+        bodyInput.setHint("اكتب ملاحظتك هنا…\n\nتُحفظ كتابتك تلقائيًا");
+        bodyInput.setHintTextColor(mutedColor());
+        bodyInput.setTextColor(inkColor());
+        bodyInput.setIncludeFontPadding(false);
+        bodyInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        bodyInput.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
+        bodyInput.setPadding(dp(22), dp(13), dp(34), dp(22));
+        bodyInput.setBackgroundColor(Color.TRANSPARENT);
+        bodyInput.setMinLines(12);
+        paper.addView(bodyInput, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(paper, new ScrollView.LayoutParams(-1, dp(600)));
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout clipboard = row();
+        clipboard.setPadding(dp(12), dp(7), dp(12), dp(7));
+        clipboard.setBackgroundColor(backgroundColor());
+        TextView copy = pill("نسخ", surfaceAltColor(), greenColor());
+        TextView paste = pill("لصق", surfaceAltColor(), greenColor());
+        TextView copyAll = pill("نسخ الكل", surfaceAltColor(), greenColor());
+        clipboard.addView(copy, new LinearLayout.LayoutParams(0, dp(43), 1));
+        clipboard.addView(gap(7));
+        clipboard.addView(paste, new LinearLayout.LayoutParams(0, dp(43), 1));
+        clipboard.addView(gap(7));
+        clipboard.addView(copyAll, new LinearLayout.LayoutParams(0, dp(43), 1));
+        screen.addView(clipboard);
+        setContentView(screen);
+
+        titleInput.setText(note.title);
+        bodyInput.setText(note.body);
+        loading = false;
+        TextWatcher saver = new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { autoSave(); }
+            public void afterTextChanged(Editable e) { }
+        };
+        titleInput.addTextChangedListener(saver);
+        bodyInput.addTextChangedListener(saver);
+        back.setOnClickListener(v -> finishEditor());
+        color.setOnClickListener(v -> cycleColor());
+        pin.setOnClickListener(v -> { note.pinned = !note.pinned; pin.setText(note.pinned ? "📌" : "⌖"); autoSave(); });
+        share.setOnClickListener(v -> shareNote());
+        more.setOnClickListener(v -> editorMenu());
+        copy.setOnClickListener(v -> copyText(bodyInput.getText().toString()));
+        copyAll.setOnClickListener(v -> copyText(titleInput.getText().toString() + (titleInput.length() == 0 ? "" : "\n") + bodyInput.getText().toString()));
+        paste.setOnClickListener(v -> pasteText());
+        bodyInput.requestFocus();
+        bodyInput.postDelayed(() -> ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(bodyInput, InputMethodManager.SHOW_IMPLICIT), 250);
+    }
+
+    private void autoSave() {
+        if (loading || editing == null) return;
+        editing.title = titleInput.getText().toString();
+        editing.body = bodyInput.getText().toString();
+        editing.updated = System.currentTimeMillis();
+        saveNotes();
+    }
+
+    private void finishEditor() {
+        autoSave();
+        ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(bodyInput == null ? getWindow().getDecorView().getWindowToken() : bodyInput.getWindowToken(), 0);
+        editing = null;
+        titleInput = null;
+        bodyInput = null;
+        showHome();
+    }
+
+    private void cycleColor() {
+        if (editing == null) return;
+        int index = 0;
+        for (int i = 0; i < COLORS.length; i++) if (COLORS[i] == editing.color) index = i;
+        editing.color = COLORS[(index + 1) % COLORS.length];
+        autoSave();
+        openEditor(editing);
+    }
+
+    private void pasteText() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip().getItemCount() > 0) {
+            CharSequence value = clipboard.getPrimaryClip().getItemAt(0).coerceToText(this);
+            bodyInput.getText().insert(Math.max(0, bodyInput.getSelectionStart()), value);
+        } else Toast.makeText(this, "الحافظة فارغة", Toast.LENGTH_SHORT).show();
+    }
+
+    private void shareNote() {
+        autoSave();
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, editing.title + (editing.title.isEmpty() ? "" : "\n") + editing.body);
+        startActivity(Intent.createChooser(send, "مشاركة الملاحظة"));
+    }
+
+    private void homeMenu() {
+        showActionMenu("أدوات دفتري", new String[]{"الإعدادات", "نسخ احتياطي للملاحظات", "استعادة نسخة احتياطية"}, which -> {
+            if (which == 0) showSettings();
+            else if (which == 1) exportNotes();
+            else importNotes();
+        });
+    }
+
+    private void noteMenu(Note note) {
+        ArrayList<String> actions = new ArrayList<>();
+        if (note.trashed) {
+            actions.add("استعادة الملاحظة"); actions.add("حذف نهائي");
+        } else {
+            actions.add("تعديل"); actions.add(note.pinned ? "إلغاء التثبيت" : "تثبيت بالأعلى");
+            actions.add(note.archived ? "إلغاء الأرشفة" : "أرشفة"); actions.add("نقل إلى المحذوفات");
+        }
+        String[] labels = actions.toArray(new String[0]);
+        showActionMenu("خيارات الملاحظة", labels, which -> {
+            if (note.trashed && which == 0) { note.trashed = false; note.archived = false; saveNotes(); renderNotes(); }
+            else if (note.trashed) confirmDeleteForever(note);
+            else if (which == 0) openEditor(note);
+            else if (which == 1) { note.pinned = !note.pinned; saveNotes(); renderNotes(); }
+            else if (which == 2) { note.archived = !note.archived; saveNotes(); renderNotes(); }
+            else { note.trashed = true; note.pinned = false; saveNotes(); renderNotes(); }
+        });
+    }
+
+    private void editorMenu() {
+        if (editing == null) return;
+        String[] options = editing.trashed ? new String[]{"استعادة الملاحظة", "حذف نهائي"} :
+                editing.archived ? new String[]{"إلغاء الأرشفة", "إلى المحذوفات", "نسخ النص"} :
+                new String[]{"أرشفة", "إلى المحذوفات", "نسخ النص"};
+        showActionMenu("خيارات التحرير", options, which -> {
+            if (editing == null) return;
+            if (editing.trashed) {
+                if (which == 0) { editing.trashed = false; editing.archived = false; saveNotes(); finishEditor(); }
+                else confirmDeleteForever(editing);
+            } else if (which == 0) { editing.archived = !editing.archived; saveNotes(); finishEditor(); }
+            else if (which == 1) { editing.trashed = true; editing.pinned = false; saveNotes(); finishEditor(); }
+            else copyText(editing.title + "\n" + editing.body);
+        });
+    }
+
+    private void confirmDeleteForever(Note note) {
+        new AlertDialog.Builder(this).setMessage("حذف هذه الملاحظة نهائيًا؟")
+                .setNegativeButton("إلغاء", null).setPositiveButton("حذف", (d, w) -> {
+                    notes.remove(note); saveNotes();
+                    if (editing == note) finishEditor(); else renderNotes();
+                }).show();
+    }
+
+    private void copyText(String value) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("ملاحظة", value));
+        Toast.makeText(this, "تم النسخ", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSettings() {
+        LinearLayout page = column();
+        page.setPadding(dp(20), dp(27), dp(20), dp(14));
+        page.setBackgroundColor(backgroundColor());
+        page.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        LinearLayout header = row();
+        TextView back = pill("‹", surfaceAltColor(), greenColor());
+        header.addView(back, size(45, 45));
+        header.addView(gap(10));
+        header.addView(label("الإعدادات", 26, inkColor(), true));
+        page.addView(header);
+        back.setOnClickListener(v -> showHome());
+
+        TextView appearance = label("المظهر والنص", 14, greenColor(), true);
+        appearance.setPadding(0, dp(28), 0, dp(10));
+        page.addView(appearance);
+        LinearLayout fontRow = settingRow("حجم خط الملاحظات", fontSizeName());
+        page.addView(fontRow, new LinearLayout.LayoutParams(-1, dp(66)));
+        fontRow.setOnClickListener(v -> showFontSizeMenu());
+        LinearLayout darkRow = settingRow("الوضع الليلي", darkMode ? "مفعّل" : "متوقف");
+        page.addView(darkRow, new LinearLayout.LayoutParams(-1, dp(66)));
+        darkRow.setOnClickListener(v -> {
+            darkMode = !darkMode;
+            storage.edit().putBoolean("dark_mode", darkMode).apply();
+            applyWindowColors();
+            showSettings();
+        });
+
+        TextView data = label("البيانات", 14, greenColor(), true);
+        data.setPadding(0, dp(25), 0, dp(10));
+        page.addView(data);
+        LinearLayout export = settingRow("نسخ احتياطي للملاحظات", "حفظ ملف على الجهاز");
+        LinearLayout restore = settingRow("استعادة نسخة احتياطية", "إضافة ملاحظات من ملف");
+        page.addView(export, new LinearLayout.LayoutParams(-1, dp(66)));
+        page.addView(restore, new LinearLayout.LayoutParams(-1, dp(66)));
+        export.setOnClickListener(v -> exportNotes());
+        restore.setOnClickListener(v -> importNotes());
+
+        TextView note = label("تُحفظ الملاحظات داخل الجهاز دون حساب أو اتصال بالإنترنت.\nيمكنك مشاركة أي ملاحظة من شاشة التحرير.", 13, mutedColor(), false);
+        note.setPadding(dp(4), dp(28), dp(4), 0);
+        page.addView(note);
+        setContentView(page);
+    }
+
+    private LinearLayout settingRow(String title, String detail) {
+        LinearLayout row = column();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(17), dp(8), dp(17), dp(8));
+        row.setBackground(round(surfaceColor(), 15));
+        row.addView(label(title, 16, inkColor(), true));
+        row.addView(label(detail, 12, mutedColor(), false));
+        return row;
+    }
+
+    private void showFontSizeMenu() {
+        showActionMenu("حجم خط الملاحظات", new String[]{"صغير", "متوسط", "كبير"}, which -> {
+            int[] sizes = {16, 18, 21};
+            storage.edit().putInt("body_size", sizes[which]).apply();
+            showSettings();
+        });
+    }
+
+    private float bodyTextSize() {
+        return storage.getInt("body_size", 18);
+    }
+
+    private String fontSizeName() {
+        int size = storage.getInt("body_size", 18);
+        return size <= 16 ? "صغير" : size >= 21 ? "كبير" : "متوسط";
+    }
+
+    private interface MenuAction { void run(int index); }
+
+    private void showActionMenu(String title, String[] options, MenuAction action) {
+        LinearLayout content = column();
+        content.setPadding(dp(18), dp(18), dp(18), dp(12));
+        content.setBackground(round(surfaceColor(), 22));
+        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView heading = label(title, 20, inkColor(), true);
+        heading.setPadding(dp(4), dp(2), dp(4), dp(13));
+        content.addView(heading);
+        final Dialog dialog = new AlertDialog.Builder(this).setView(content).create();
+        for (int i = 0; i < options.length; i++) {
+            final int selected = i;
+            TextView item = label(options[i], 16, inkColor(), false);
+            item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(16), dp(5), dp(16), dp(5));
+            item.setMinHeight(dp(52));
+            item.setBackground(round(surfaceAltColor(), 14));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.bottomMargin = dp(8);
+            content.addView(item, params);
+            item.setOnClickListener(v -> { dialog.dismiss(); action.run(selected); });
+        }
+        dialog.setOnShowListener(v -> {
+            if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        });
+        dialog.show();
+    }
+
+    private void exportNotes() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "daftari-backup.json");
+        startActivityForResult(intent, EXPORT_REQUEST);
+    }
+
+    private void importNotes() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, IMPORT_REQUEST);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try {
+            if (requestCode == EXPORT_REQUEST) {
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out != null) { out.write(encodeNotes().toString(2).getBytes("UTF-8")); out.close(); }
+                Toast.makeText(this, "تم حفظ النسخة الاحتياطية", Toast.LENGTH_SHORT).show();
+            } else if (requestCode == IMPORT_REQUEST) {
+                BufferedReader reader = new BufferedReader(new InputStreamReader(getContentResolver().openInputStream(uri), "UTF-8"));
+                StringBuilder json = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) json.append(line);
+                reader.close();
+                JSONArray imported = new JSONArray(json.toString());
+                for (int i = 0; i < imported.length(); i++) {
+                    JSONObject item = imported.getJSONObject(i);
+                    Note note = fromJson(item);
+                    note.id = System.currentTimeMillis() + i;
+                    notes.add(note);
+                }
+                saveNotes(); showHome();
+                Toast.makeText(this, "تم استيراد الملاحظات", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception error) {
+            Toast.makeText(this, "تعذّر إكمال العملية", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private JSONArray encodeNotes() {
+        JSONArray result = new JSONArray();
+        for (Note note : notes) result.put(toJson(note));
+        return result;
+    }
+
+    private JSONObject toJson(Note note) {
+        JSONObject item = new JSONObject();
+        try {
+            item.put("id", note.id); item.put("title", note.title); item.put("body", note.body);
+            item.put("updated", note.updated); item.put("color", note.color); item.put("pinned", note.pinned);
+            item.put("archived", note.archived); item.put("trashed", note.trashed);
+        } catch (Exception ignored) { }
+        return item;
+    }
+
+    private Note fromJson(JSONObject item) {
+        Note note = new Note();
+        note.id = item.optLong("id", System.currentTimeMillis());
+        note.title = item.optString("title", ""); note.body = item.optString("body", "");
+        note.updated = item.optLong("updated", note.id); note.color = item.optInt("color", COLORS[0]);
+        note.pinned = item.optBoolean("pinned", false); note.archived = item.optBoolean("archived", false);
+        note.trashed = item.optBoolean("trashed", false);
+        return note;
+    }
+
+    private void loadNotes() {
+        try {
+            JSONArray data = new JSONArray(storage.getString("items", "[]"));
+            for (int i = 0; i < data.length(); i++) notes.add(fromJson(data.getJSONObject(i)));
+        } catch (Exception ignored) { }
+    }
+
+    private void saveNotes() {
+        storage.edit().putString("items", encodeNotes().toString()).apply();
+    }
+
+    private LinearLayout column() { LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
+    private LinearLayout row() { LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.HORIZONTAL); v.setGravity(Gravity.CENTER_VERTICAL); return v; }
+    private LinearLayout.LayoutParams size(int width, int height) { return new LinearLayout.LayoutParams(dp(width), dp(height)); }
+    private View gap(int width) { View v = new View(this); v.setLayoutParams(new LinearLayout.LayoutParams(dp(width), 1)); return v; }
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private TextView label(String value, float size, int color, boolean bold) {
+        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(color); v.setGravity(Gravity.RIGHT);
+        v.setIncludeFontPadding(false);
+        v.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        v.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
+        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return v;
+    }
+    private TextView pill(String value, int color, int textColor) {
+        TextView v = new TextView(this); v.setText(value); v.setTextColor(textColor); v.setTextSize(15); v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        v.setGravity(Gravity.CENTER); v.setPadding(dp(12), dp(7), dp(12), dp(7)); v.setBackground(round(color, 15));
+        v.setIncludeFontPadding(false);
+        v.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        v.setClickable(true); v.setFocusable(true); return v;
+    }
+    private GradientDrawable round(int color, float radius) {
+        GradientDrawable drawable = new GradientDrawable(); drawable.setColor(color); drawable.setCornerRadius(dp(radius)); return drawable;
+    }
+
+    private class LinedPaper extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int pageColor;
+        private final float textSize;
+        LinedPaper(int pageColor, float textSize) { super(NotesActivity.this); this.pageColor = pageColor; this.textSize = textSize; }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            canvas.drawColor(pageColor);
+            paint.setStrokeWidth(dp(1));
+            paint.setColor(darkMode ? 0xFF3C5B4B : 0xFFDCE8E5);
+            float step = dp(textSize + 21);
+            for (float y = step; y < getHeight(); y += step) canvas.drawLine(0, y, getWidth(), y, paint);
+            paint.setColor(darkMode ? 0x6689B9A0 : 0x40D46F6F);
+            canvas.drawLine(getWidth() - dp(17), 0, getWidth() - dp(17), getHeight(), paint);
+        }
+    }
+
+    private static class Note {
+        long id;
+        String title = "";
+        String body = "";
+        long updated;
+        int color = Color.WHITE;
+        boolean pinned;
+        boolean archived;
+        boolean trashed;
+    }
+}

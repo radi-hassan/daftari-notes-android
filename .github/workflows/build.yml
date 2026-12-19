@@ -1,0 +1,39 @@
+name: Build Daftari APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-30" "build-tools;34.0.0"
+
+      - name: Build and verify APK
+        env:
+          SDK_JAR: ${{ env.ANDROID_HOME }}/platforms/android-30/android.jar
+          BUILD_TOOLS_VERSION: 34.0.0
+        run: bash build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daftari-notes-apk
+          path: dist/daftari-notes-1.3.0.apk
