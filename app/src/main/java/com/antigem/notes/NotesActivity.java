@@ -56,6 +56,7 @@ public class NotesActivity extends Activity {
     private static final int DARK_MUTED = Color.rgb(169, 182, 174);
     private static final int DARK_GREEN = Color.rgb(123, 215, 163);
     private static final int[] COLORS = {0xFFFFFFFF, 0xFFFFF8D8, 0xFFE8F4E9, 0xFFEAF2FF, 0xFFF8E8EC, 0xFFF0EAFE};
+    private static final String[] CATEGORIES = {"عام", "شخصي", "عمل", "دراسة", "أفكار"};
     private static final int EXPORT_REQUEST = 71;
     private static final int IMPORT_REQUEST = 72;
     private static final int ATTACHMENT_REQUEST = 73;
@@ -240,7 +241,7 @@ public class NotesActivity extends Activity {
         });
         int count = 0;
         for (Note note : ordered) {
-            if (!inSection(note) || !(note.title + " " + note.body).toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!inSection(note) || !(note.title + " " + note.body + " " + note.category).toLowerCase(Locale.ROOT).contains(query)) continue;
             count++;
             LinearLayout card = column();
             card.setPadding(dp(17), dp(15), dp(17), dp(14));
@@ -253,6 +254,10 @@ public class NotesActivity extends Activity {
             cardHeader.addView(label(title, 17, inkColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
             if (note.pinned && !note.archived && !note.trashed) cardHeader.addView(label("📌", 15, greenColor(), false));
             card.addView(cardHeader);
+            TextView category = label("# " + note.category, 11, greenColor(), true);
+            LinearLayout.LayoutParams categoryParams = new LinearLayout.LayoutParams(-1, -2);
+            categoryParams.topMargin = dp(5);
+            card.addView(category, categoryParams);
             TextView preview = label(note.body.replace('\n', ' '), 14, mutedColor(), false);
             preview.setMaxLines(3);
             LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
@@ -310,6 +315,7 @@ public class NotesActivity extends Activity {
         TextView back = pill("‹", toolbarChipColor(), inkColor());
         TextView color = pill("◉", toolbarChipColor(), inkColor());
         TextView pin = pill(note.pinned ? "📌" : "⌖", toolbarChipColor(), inkColor());
+        TextView category = pill(note.category, toolbarChipColor(), inkColor());
         TextView attach = pill("📎", toolbarChipColor(), inkColor());
         TextView share = pill("مشاركة", toolbarChipColor(), inkColor());
         TextView more = pill("⋮", toolbarChipColor(), inkColor());
@@ -317,6 +323,7 @@ public class NotesActivity extends Activity {
         toolbar.addView(label("تحرير الملاحظة", 16, inkColor(), true), new LinearLayout.LayoutParams(0, -2, 1));
         toolbar.addView(color, size(42, 42)); toolbar.addView(gap(4));
         toolbar.addView(pin, size(42, 42)); toolbar.addView(gap(4));
+        toolbar.addView(category); toolbar.addView(gap(4));
         toolbar.addView(attach, size(42, 42)); toolbar.addView(gap(4));
         toolbar.addView(share); toolbar.addView(gap(4)); toolbar.addView(more, size(42, 42));
         screen.addView(toolbar);
@@ -386,6 +393,7 @@ public class NotesActivity extends Activity {
         back.setOnClickListener(v -> finishEditor());
         color.setOnClickListener(v -> cycleColor());
         pin.setOnClickListener(v -> { note.pinned = !note.pinned; pin.setText(note.pinned ? "📌" : "⌖"); autoSave(); });
+        category.setOnClickListener(v -> showCategoryMenu(note));
         attach.setOnClickListener(v -> chooseAttachments());
         share.setOnClickListener(v -> shareNote());
         more.setOnClickListener(v -> editorMenu());
@@ -459,6 +467,8 @@ public class NotesActivity extends Activity {
 
     private void openAttachment(Uri uri) {
         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        String type = getContentResolver().getType(uri);
+        if (type != null) intent.setType(type);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivity(intent); }
         catch (Exception error) { Toast.makeText(this, "لا يوجد تطبيق لفتح هذا الملف", Toast.LENGTH_SHORT).show(); }
@@ -506,6 +516,15 @@ public class NotesActivity extends Activity {
         editing.color = COLORS[(index + 1) % COLORS.length];
         autoSave();
         openEditor(editing);
+    }
+
+    private void showCategoryMenu(Note note) {
+        showActionMenu("تصنيف الملاحظة", CATEGORIES, which -> {
+            note.category = CATEGORIES[which];
+            note.updated = System.currentTimeMillis();
+            saveNotes();
+            openEditor(note);
+        });
     }
 
     private void pasteText() {
@@ -574,11 +593,32 @@ public class NotesActivity extends Activity {
     }
 
     private void confirmDeleteForever(Note note) {
-        new AlertDialog.Builder(this).setMessage("حذف هذه الملاحظة نهائيًا؟")
-                .setNegativeButton("إلغاء", null).setPositiveButton("حذف", (d, w) -> {
-                    notes.remove(note); saveNotes();
-                    if (editing == note) finishEditor(); else renderNotes();
-                }).show();
+        LinearLayout content = column();
+        content.setPadding(dp(22), dp(20), dp(22), dp(12));
+        content.setBackground(round(surfaceColor(), 22));
+        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.addView(label("حذف الملاحظة", 20, inkColor(), true));
+        TextView message = label("سيتم حذف هذه الملاحظة نهائيًا ولا يمكن استعادتها.", 14, mutedColor(), false);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(-1, -2);
+        messageParams.topMargin = dp(12);
+        content.addView(message, messageParams);
+        LinearLayout buttons = row();
+        TextView cancel = pill("إلغاء", surfaceAltColor(), mutedColor());
+        TextView delete = pill("حذف نهائي", 0xFFE56B6F, Color.WHITE);
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0, dp(46), 1));
+        buttons.addView(gap(8));
+        buttons.addView(delete, new LinearLayout.LayoutParams(0, dp(46), 1));
+        LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(-1, -2);
+        buttonsParams.topMargin = dp(18);
+        content.addView(buttons, buttonsParams);
+        final Dialog dialog = new AlertDialog.Builder(this).setView(content).create();
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        delete.setOnClickListener(v -> {
+            notes.remove(note); saveNotes(); dialog.dismiss();
+            if (editing == note) finishEditor(); else renderNotes();
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
     }
 
     private void copyText(String value) {
@@ -761,6 +801,7 @@ public class NotesActivity extends Activity {
             item.put("id", note.id); item.put("title", note.title); item.put("body", note.body);
             item.put("updated", note.updated); item.put("color", note.color); item.put("pinned", note.pinned);
             item.put("archived", note.archived); item.put("trashed", note.trashed);
+            item.put("category", note.category);
             JSONArray attachments = new JSONArray();
             for (String value : note.attachments) attachments.put(value);
             item.put("attachments", attachments);
@@ -775,6 +816,7 @@ public class NotesActivity extends Activity {
         note.updated = item.optLong("updated", note.id); note.color = item.optInt("color", COLORS[0]);
         note.pinned = item.optBoolean("pinned", false); note.archived = item.optBoolean("archived", false);
         note.trashed = item.optBoolean("trashed", false);
+        note.category = item.optString("category", "عام");
         JSONArray attachments = item.optJSONArray("attachments");
         if (attachments != null) for (int i = 0; i < attachments.length(); i++) note.attachments.add(attachments.optString(i));
         return note;
@@ -836,6 +878,7 @@ public class NotesActivity extends Activity {
         long id;
         String title = "";
         String body = "";
+        String category = "عام";
         long updated;
         int color = Color.WHITE;
         boolean pinned;
